@@ -75,7 +75,7 @@ ${formatCategoryLines(finalIncome)}
    Nếu không khớp danh mục nào, chọn "${getFallbackCategory('expense')}" cho expense hoặc "${getFallbackCategory('income')}" cho income.
 5. "note": mô tả ngắn gọn, rõ ràng giao dịch bằng tiếng Việt (giữ lại chi tiết chính như tên món đồ, loại xe, mục đích).`;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(resolvedKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(resolvedKey)}`;
 
   let response: Response;
   try {
