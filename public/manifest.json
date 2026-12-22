@@ -1,0 +1,20 @@
+{
+  "name": "Vi Ví - Quản lý tài chính cá nhân",
+  "short_name": "Vi Ví",
+  "description": "Nhập giao dịch bằng chat AI, quản lý thu chi cá nhân bằng tiếng Việt",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "lang": "vi",
+  "dir": "ltr"
+}
