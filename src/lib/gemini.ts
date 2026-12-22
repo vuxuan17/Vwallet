@@ -195,4 +195,17 @@ export async function transcribeAudio(
     throw new GeminiApiError('NETWORK', 'Không kết nối được tới máy chủ nhận diện giọng nói.');
   }
 
-  let data: Record<string, any>
+ let data: Record<string, any> = {};
+  try {
+    data = (await response.json()) as Record<string, any>;
+  } catch {
+    data = {};
+  }
+
+  if (!response.ok) {
+    const detail = data?.error?.message || 'Không chuyển được giọng nói thành văn bản.';
+    throw new GeminiApiError(response.status, detail);
+  }
+
+  return (data?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+}
