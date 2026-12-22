@@ -18,7 +18,7 @@ const BUDGET_START_LEGACY_KEY = 'vivi_budget_start_date';
 
 // Đường link Google Apps Script đồng bộ dữ liệu Vwallet
 const SHEETS_SYNC_URL =
-  'https://script.google.com/macros/s/AKfycbzT1iNA0hiJjnRxGX7VErUq8XMFLHzZNFVcIzuA6_24Nr9CDHvbuPC-xCopENDXe8Hf/exec';
+  'https://script.google.com/macros/s/AKfycbz-vRmFKYeBSmRSXmZdFZXHR9-Dhjxg8F4eGI1BVy8rY1OltwllS7Rt-x8CNJIXqPDdWg/exec';
 
 function safeParse<T>(raw: string | null): T | null {
   if (!raw) return null;
