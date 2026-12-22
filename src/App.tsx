@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import BottomNav, { type Tab } from './components/BottomNav';
 import VoiceChatWidget from './components/VoiceChatWidget';
 import HomeScreen from './screens/HomeScreen';
@@ -9,6 +9,7 @@ import {
   loadBudgetConfig,
   loadCategories,
   loadTransactions,
+  pullTransactionsFromSheets,
   saveBudgetConfig,
   saveCategories,
   saveTransactions,
@@ -36,7 +37,33 @@ function App() {
   const [categories, setCategories] = useState<CategoryItem[]>(() => loadCategories());
   const [budgetConfig, setBudgetConfig] = useState<BudgetConfig>(() => loadBudgetConfig());
 
+  // Cờ tránh việc vừa mở app (chưa kịp tải từ Sheet về) đã vội đẩy dữ liệu trống lên đè Sheet
+  const hasPulledRef = useRef(false);
+
+  // Tự động kéo dữ liệu mới nhất từ Google Sheets về ngay khi mở app
   useEffect(() => {
+    let active = true;
+    pullTransactionsFromSheets().then((remote) => {
+      if (!active) return;
+      if (remote && remote.length > 0) {
+        // Nếu trên Sheet đã có dữ liệu → cập nhật về máy
+        setTransactions(remote);
+      } else {
+        // Nếu trên Sheet đang trống nhưng máy hiện tại có sẵn dữ liệu (gồm cả CSV cũ) → đẩy lên Sheet
+        const local = loadTransactions();
+        if (local.length > 0) {
+          saveTransactions(local);
+        }
+      }
+      hasPulledRef.current = true;
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasPulledRef.current) return;
     saveTransactions(transactions);
   }, [transactions]);
 
