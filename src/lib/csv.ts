@@ -208,7 +208,7 @@ export function parseRollyCSV(
   const amountIdx = findIdx(['so tien', 'amount', 'tien', 'gia tri', 'money', 'price']);
   const catIdx = findIdx(['danh muc', 'category', 'nhom', 'loai chi']);
   const itemIdx = findIdx(['item', 'ten', 'dien giai', 'mat hang']);
-  const noteIdx = findIdx(['ghi chu', 'note', 'mo ta', 'description', 'noi dung', 'detail', 'title']);
+  const noteIdx = findIdx(['ghi chu', 'note', 'mo ta', 'description', 'noi dung', 'detail']);
   const typeIdx = findIdx(['loai giao dich', 'loai', 'type', 'thu/chi', 'kind']);
 
   const detectedColumns = {
@@ -254,7 +254,7 @@ export function parseRollyCSV(
 
     const rawNote = noteIdx >= 0 ? (cols[noteIdx] ?? '').trim() : '';
     const rawItem = itemIdx >= 0 ? (cols[itemIdx] ?? '').trim() : (cols[0] ?? '').trim();
-    const note = `[V2] ${rawNote || rawItem || category}`;
+    const note = rawNote || rawItem || category;
 
     rows.push({ date, amount, type, category, note });
   }
