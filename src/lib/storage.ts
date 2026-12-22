@@ -16,6 +16,10 @@ const BUDGET_KEY = 'vivi_budget_config';
 const BUDGET_AMOUNT_LEGACY_KEY = 'vivi_monthly_budget';
 const BUDGET_START_LEGACY_KEY = 'vivi_budget_start_date';
 
+// Đường link Google Apps Script đồng bộ dữ liệu Vwallet
+const SHEETS_SYNC_URL =
+  'https://script.google.com/macros/s/AKfycbzT1iNA0hiJjnRxGX7VErUq8XMFLHzZNFVcIzuA6_24Nr9CDHvbuPC-xCopENDXe8Hf/exec';
+
 function safeParse<T>(raw: string | null): T | null {
   if (!raw) return null;
   try {
@@ -26,6 +30,47 @@ function safeParse<T>(raw: string | null): T | null {
 }
 
 const CSV_CLEANUP_FLAG = 'vivi_csv_cleanup_v1';
+
+// Hàm tải dữ liệu mới nhất từ Google Sheets về máy (dùng khi mở app)
+export async function pullTransactionsFromSheets(): Promise<Transaction[] | null> {
+  if (!SHEETS_SYNC_URL) return null;
+  try {
+    const res = await fetch(SHEETS_SYNC_URL, { method: 'GET' });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { status?: string; data?: unknown[] };
+    if (json.status === 'ok' && Array.isArray(json.data)) {
+      const valid = json.data.filter(
+        (t): t is Transaction =>
+          Boolean(t) &&
+          typeof t === 'object' &&
+          typeof (t as Transaction).id === 'string' &&
+          typeof (t as Transaction).amount === 'number' &&
+          typeof (t as Transaction).date === 'string'
+      );
+      localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(valid));
+      return valid;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// Hàm đẩy toàn bộ danh sách giao dịch lên Google Sheets (chạy ngầm)
+function pushAllTransactionsToSheets(transactions: Transaction[]): void {
+  if (!SHEETS_SYNC_URL) return;
+  fetch(SHEETS_SYNC_URL, {
+    method: 'POST',
+    // Dùng text/plain để tránh lỗi CORS preflight với Google Apps Script
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({
+      action: 'sync_all',
+      transactions,
+    }),
+  }).catch(() => {
+    // Bỏ qua nếu mất mạng, dữ liệu vẫn an toàn trong localStorage
+  });
+}
 
 export function loadTransactions(): Transaction[] {
   const candidates = [TRANSACTIONS_KEY, 'vi_vi_transactions', 'transactions'];
@@ -64,6 +109,8 @@ export function loadTransactions(): Transaction[] {
 export function saveTransactions(transactions: Transaction[]): void {
   try {
     localStorage.setItem(TRANSACTIONS_KEY, JSON.stringify(transactions));
+    // Tự động đồng bộ lên Google Sheets mỗi khi dữ liệu thay đổi
+    pushAllTransactionsToSheets(transactions);
   } catch {
     // ignore storage quota errors
   }
