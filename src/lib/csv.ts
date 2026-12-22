@@ -97,8 +97,6 @@ function parseAmountRaw(raw: string): { value: number; isNegative: boolean } {
   let normalized: string;
 
   if (hasDot && hasComma) {
-    // Whichever separator appears last is the decimal separator
-    // e.g. "1,500,000.0" / "1,500,000.00" vs "1.500.000,0" / "1.500.000,00"
     if (cleaned.lastIndexOf('.') > cleaned.lastIndexOf(',')) {
       normalized = cleaned.replace(/,/g, '');
     } else {
@@ -108,12 +106,9 @@ function parseAmountRaw(raw: string): { value: number; isNegative: boolean } {
     const sep = hasDot ? '.' : ',';
     const parts = cleaned.split(sep);
     if (parts.length > 2) {
-      // Multiple identical separators => thousand separators (e.g. "1.500.000" or "1,500,000")
       normalized = parts.join('');
     } else {
       const [intPart, fracPart] = parts;
-      // Single separator: treat as thousand separator only for standard grouping (e.g. "50.000", "120,000")
-      // Treat as decimal for ".0", ".00", ".5", "50000.0", "50000.000", "50000,0", etc.
       const isThousandGroup =
         intPart.length >= 1 && intPart.length <= 3 && fracPart.length === 3 && intPart !== '0';
       normalized = isThousandGroup ? `${intPart}${fracPart}` : `${intPart}.${fracPart}`;
@@ -143,7 +138,6 @@ function mapCategory(
   );
   if (exact) return exact.name;
 
-  // Map common old names / Rolly English/Vietnamese names
   const legacyMap: Record<string, string> = {
     'an': 'Ăn uống',
     'food': 'Ăn uống',
@@ -213,6 +207,7 @@ export function parseRollyCSV(
   const dateIdx = findIdx(['ngay', 'date', 'time', 'thoi gian', 'created']);
   const amountIdx = findIdx(['so tien', 'amount', 'tien', 'gia tri', 'money', 'price']);
   const catIdx = findIdx(['danh muc', 'category', 'nhom', 'loai chi']);
+  const itemIdx = findIdx(['item', 'ten', 'dien giai', 'mat hang']);
   const noteIdx = findIdx(['ghi chu', 'note', 'mo ta', 'description', 'noi dung', 'detail', 'title']);
   const typeIdx = findIdx(['loai giao dich', 'loai', 'type', 'thu/chi', 'kind']);
 
@@ -220,7 +215,7 @@ export function parseRollyCSV(
     date: dateIdx >= 0,
     amount: amountIdx >= 0,
     category: catIdx >= 0,
-    note: noteIdx >= 0,
+    note: noteIdx >= 0 || itemIdx >= 0,
     type: typeIdx >= 0,
   };
 
@@ -256,7 +251,10 @@ export function parseRollyCSV(
 
     const rawCat = catIdx >= 0 ? cols[catIdx] ?? '' : '';
     const category = mapCategory(rawCat, type, categories);
-    const note = (noteIdx >= 0 ? cols[noteIdx] ?? '' : '').trim() || category;
+
+    const rawNote = noteIdx >= 0 ? (cols[noteIdx] ?? '').trim() : '';
+    const rawItem = itemIdx >= 0 ? (cols[itemIdx] ?? '').trim() : '';
+    const note = rawNote || rawItem || category;
 
     rows.push({ date, amount, type, category, note });
   }
