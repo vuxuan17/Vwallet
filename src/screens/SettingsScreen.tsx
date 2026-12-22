@@ -242,6 +242,7 @@ export default function SettingsScreen({
       try {
         const text = String(reader.result);
         const { rows, detectedColumns } = parseRollyCSV(text, categories);
+        console.log('PREVIEW CSV:', rows.slice(0, 3));
         if (rows.length === 0) {
           setPreviewInfo('Không đọc được dòng dữ liệu hợp lệ nào (cần cột Ngày và Số tiền).');
           setPreview([]);
@@ -256,7 +257,7 @@ export default function SettingsScreen({
               ? ` Cảnh báo: không tìm thấy cột ${missing.join(', ')} — hãy kiểm tra kỹ bản xem trước.`
               : '')
         );
-        setPreview(rows.slice(0, 50));
+        setPreview(rows);
       } catch {
         setPreviewInfo('Không đọc được file CSV. Hãy chắc chắn file mã hóa UTF-8.');
         setPreview([]);
