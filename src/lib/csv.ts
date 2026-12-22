@@ -254,7 +254,7 @@ export function parseRollyCSV(
 
     const rawNote = noteIdx >= 0 ? (cols[noteIdx] ?? '').trim() : '';
     const rawItem = itemIdx >= 0 ? (cols[itemIdx] ?? '').trim() : (cols[0] ?? '').trim();
-    const note = rawNote || rawItem || category;
+    const note = `[V2] ${rawNote || rawItem || category}`;
 
     rows.push({ date, amount, type, category, note });
   }
