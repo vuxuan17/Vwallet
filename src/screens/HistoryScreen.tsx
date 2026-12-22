@@ -2,10 +2,16 @@ import { useMemo, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import EditSheet from '../components/EditSheet';
 import TransactionCard, { SOURCE_LABEL } from '../components/TransactionCard';
-import { CATEGORIES, formatVND, parseISODate, type Transaction } from '../lib/types';
+import {
+  formatVND,
+  parseISODate,
+  type CategoryItem,
+  type Transaction,
+} from '../lib/types';
 
 interface HistoryScreenProps {
   transactions: Transaction[];
+  categories: CategoryItem[];
   onUpdate: (txn: Transaction) => void;
   onDelete: (id: string) => void;
 }
@@ -29,14 +35,22 @@ function dayLabel(iso: string): string {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  const same = (a: Date, b: Date) => a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10);
+  const same = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
   if (same(d, today)) return 'Hôm nay';
   if (same(d, yesterday)) return 'Hôm qua';
   const weekdays = ['Chủ nhật', 'Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy'];
   return `${weekdays[d.getDay()]}, ${d.getDate()}/${d.getMonth() + 1}`;
 }
 
-export default function HistoryScreen({ transactions, onUpdate, onDelete }: HistoryScreenProps) {
+export default function HistoryScreen({
+  transactions,
+  categories,
+  onUpdate,
+  onDelete,
+}: HistoryScreenProps) {
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [monthFilter, setMonthFilter] = useState<string>('all');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -45,6 +59,19 @@ export default function HistoryScreen({ transactions, onUpdate, onDelete }: Hist
     const keys = Array.from(new Set(transactions.map((t) => monthKey(t.date))));
     return keys.sort().reverse();
   }, [transactions]);
+
+  const expenseCategories = useMemo(
+    () => categories.filter((c) => c.type === 'expense'),
+    [categories]
+  );
+  const incomeCategories = useMemo(
+    () => categories.filter((c) => c.type === 'income'),
+    [categories]
+  );
+  const extraLegacyCategories = useMemo(() => {
+    const known = new Set(categories.map((c) => c.name));
+    return Array.from(new Set(transactions.map((t) => t.category))).filter((name) => !known.has(name));
+  }, [categories, transactions]);
 
   const filtered = useMemo(() => {
     return transactions
@@ -93,11 +120,29 @@ export default function HistoryScreen({ transactions, onUpdate, onDelete }: Hist
             className="w-full appearance-none rounded-xl border border-slate-700 bg-slate-800 py-2.5 pl-3 pr-8 text-xs font-medium text-slate-200 outline-none focus:border-emerald-500"
           >
             <option value="all">Tất cả danh mục</option>
-            {CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
+            <optgroup label="Chi tiêu">
+              {expenseCategories.map((c) => (
+                <option key={c.id} value={c.name}>
+                  {c.icon} {c.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Thu nhập">
+              {incomeCategories.map((c) => (
+                <option key={c.id} value={c.name}>
+                  {c.icon} {c.name}
+                </option>
+              ))}
+            </optgroup>
+            {extraLegacyCategories.length > 0 && (
+              <optgroup label="Danh mục cũ">
+                {extraLegacyCategories.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
           <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-500" />
         </div>
@@ -124,6 +169,7 @@ export default function HistoryScreen({ transactions, onUpdate, onDelete }: Hist
                     key={t.id}
                     txn={t}
                     statusLabel={SOURCE_LABEL[t.source]}
+                    categories={categories}
                     onEdit={() => setEditingId(t.id)}
                     onDelete={() => onDelete(t.id)}
                   />
@@ -135,7 +181,12 @@ export default function HistoryScreen({ transactions, onUpdate, onDelete }: Hist
       </div>
 
       {editing && (
-        <EditSheet txn={editing} onSave={onUpdate} onClose={() => setEditingId(null)} />
+        <EditSheet
+          txn={editing}
+          categories={categories}
+          onSave={onUpdate}
+          onClose={() => setEditingId(null)}
+        />
       )}
     </div>
   );

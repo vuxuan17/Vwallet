@@ -1,20 +1,61 @@
 {
-  "name": "Vi Ví - Quản lý tài chính cá nhân",
+  "id": "/",
+  "name": "Vi Ví — Quản lý chi tiêu",
   "short_name": "Vi Ví",
-  "description": "Nhập giao dịch bằng chat AI, quản lý thu chi cá nhân bằng tiếng Việt",
+  "description": "Ứng dụng quản lý chi tiêu cá nhân thông minh với AI, nhập giọng nói, danh mục tùy chỉnh và ngân sách tháng.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#0f172a",
-  "theme_color": "#0f172a",
   "orientation": "portrait",
+  "theme_color": "#0f172a",
+  "background_color": "#0f172a",
+  "lang": "vi",
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
-  "lang": "vi",
-  "dir": "ltr"
+  "shortcuts": [
+    {
+      "name": "Nhập giao dịch mới",
+      "short_name": "Nhập mới",
+      "description": "Mở thẳng ô nhập giao dịch",
+      "url": "/?action=chat",
+      "icons": [
+        {
+          "src": "/pwa-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Nói để ghi thu chi",
+      "short_name": "Nói thu chi",
+      "description": "Mở thẳng micro để nói ghi thu chi bằng tiếng Việt",
+      "url": "/?action=voice",
+      "icons": [
+        {
+          "src": "/pwa-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
 }

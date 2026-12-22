@@ -1,291 +1,473 @@
-import { CATEGORIES, INCOME_CATEGORY, todayISO, type Transaction, type TransactionType, uid } from './types';
+import {
+  DEFAULT_CATEGORIES,
+  formatISODate,
+  getFallbackCategory,
+  stripDiacritics,
+  todayISO,
+  type CategoryItem,
+  type TransactionType,
+} from './types';
 
-interface DateInfo {
+export interface ParsedTransaction {
+  type: TransactionType;
+  amount: number;
   date: string;
-  matched: boolean;
+  category: string;
+  note: string;
 }
 
-function parseDayWord(text: string, now: Date): DateInfo | null {
-  let m = text.match(/hôm\s*nay/i);
-  if (m) return { date: isoShift(now, 0), matched: true };
-
-  m = text.match(/hôm\s*kia/i);
-  if (m) return { date: isoShift(now, -2), matched: true };
-
-  m = text.match(/hôm\s*qua/i);
-  if (m) return { date: isoShift(now, -1), matched: true };
-
-  return null;
-}
-
-function isoShift(d: Date, deltaDays: number): string {
-  const copy = new Date(d);
-  copy.setDate(copy.getDate() + deltaDays);
-  return toISO(copy);
-}
-
-function toISO(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
-}
-
-const DAY_INDEX: Record<string, number> = {
-  'chủ nhật': 0,
-  'chunhat': 0,
-  'chủ-nhật': 0,
-  'thứ hai': 1,
-  'thứ 2': 1,
-  'thứhai': 1,
-  'thứ ba': 2,
-  'thứ 3': 2,
-  'thứba': 2,
-  'thứ tư': 3,
-  'thứ 4': 3,
-  'thứtư': 3,
-  'thứ năm': 4,
-  'thứ 5': 4,
-  'thứnăm': 4,
-  'thứ sáu': 5,
-  'thứ 6': 5,
-  'thứsáu': 5,
-  'thứ bảy': 6,
-  'thứ 7': 6,
-  'thứbảy': 6,
-};
-
-function parseWeekday(text: string, now: Date): DateInfo | null {
-  const lower = text.toLowerCase();
-
-  const weekdayMatch = lower.match(/(chủ\s*nhật|chunhat|thứ\s*(hai|ba|tư|năm|sáu|bảy|[2-7]))/);
-  if (!weekdayMatch) return null;
-
-  const target = findDayIndex(lower, weekdayMatch[1].replace(/\s+/g, ' ').trim());
-  if (target === null) return null;
-
-  const lastWeek = /tuần\s*(trước|vừa\s*rồi|qua)/.test(lower);
-  const thisWeek = /tuần\s*này/.test(lower);
-  const today = now.getDay();
-
-  let diff = target - today;
-  if (lastWeek) {
-    if (diff >= 0) diff -= 7;
-    if (diff === 0) diff = -7;
-  } else if (thisWeek) {
-    if (diff > 0) diff -= 7;
-  } else {
-    if (diff > 0) diff -= 7;
-  }
-  return { date: isoShift(now, diff), matched: true };
-}
-
-function findDayIndex(lower: string, word: string): number | null {
-  for (const [key, val] of Object.entries(DAY_INDEX)) {
-    const re = new RegExp(key.replace(/\s/g, '\\s*'), 'i');
-    if (re.test(word) || word.includes(key)) return val;
-  }
-  return null;
-}
-
-function parseDayMonth(text: string, now: Date): DateInfo | null {
-  const m = text.match(/ngày\s*(\d{1,2})[\/\-\.](\d{1,2})(?:[\/\-\.](\d{2,4}))?/);
-  if (!m) return null;
-
-  let day = parseInt(m[1], 10);
-  let month = parseInt(m[2], 10);
-  let year = m[3] ? parseInt(m[3], 10) : now.getFullYear();
-  if (year < 100) year += 2000;
-
-  if (day > 12 && month <= 12) {
-    // dd/mm
-  } else if (month > 12 && day <= 12) {
-    // mm/dd — hoán đổi
-    [day, month] = [month, day];
-  }
-
-  if (day < 1 || day > 31 || month < 1 || month > 12) return null;
-  const candidate = new Date(year, month - 1, day);
-  if (candidate.getFullYear() !== year || candidate.getMonth() !== month - 1 || candidate.getDate() !== day) return null;
-
-  return { date: toISO(candidate), matched: true };
-}
-
-function parseRelativeNumber(text: string, now: Date): DateInfo | null {
-  const m = text.match(/(\d+)\s*ngày\s*(trước|sau)/i);
-  if (!m) return null;
-  const n = parseInt(m[1], 10);
-  const delta = m[2].toLowerCase() === 'trước' ? -n : n;
-  return { date: isoShift(now, delta), matched: true };
-}
-
-export function parseDateFromText(text: string, now = new Date()): DateInfo {
-  const lower = text.toLowerCase();
-  if (/\btháng\s*(trước|vừa\s*rồi)\b/.test(lower) || /tháng\s*(1[0-2]|[1-9])\b/.test(lower)) {
-    // vẫn thử các pattern cụ thể dưới, không chặn
-  }
-
-  const parsers = [
-    (t: string) => parseDayWord(t, now),
-    (t: string) => parseWeekday(t, now),
-    (t: string) => parseDayMonth(t, now),
-    (t: string) => parseRelativeNumber(t, now),
-  ];
-
-  for (const parser of parsers) {
-    const result = parser(text);
-    if (result?.matched) return result;
-  }
-
-  return { date: todayISO(), matched: false };
-}
-
-const SHORT_MULTIPLIERS: Array<{ re: RegExp; factor: number }> = [
-  { re: /\d\s*(tr|triệu|tr\/)\b/i, factor: 1_000_000 },
-  { re: /\d\s*(k|nghìn|ngan)\b/i, factor: 1_000 },
-  { re: /\d\s*(chục)\b/i, factor: 10_000 },
+const INCOME_KEYWORDS = [
+  'nhan luong',
+  'luong',
+  'thuong',
+  'hoa hong',
+  'commission',
+  'kpi',
+  'phu cap',
+  'duoc cho',
+  'duoc bieu',
+  'duoc tang',
+  'li xi',
+  'nhan tien',
+  'nhan duoc',
+  'ban duoc',
+  'chot don',
+  'doanh thu',
+  'lam them',
+  'freelance',
+  'kinh doanh',
+  'lai suat',
+  'lai tiet kiem',
+  'lai ngan hang',
+  'co tuc',
+  'hoan tien',
+  'cashback',
+  'thu nhap',
+  'rut lai',
+  'cho thue',
 ];
 
-export function parseAmountFromText(text: string): number | null {
-  const cleaned = text.toLowerCase().replace(/,/g, '.');
-
-  // 1.5tr, 15tr, 2.5 triệu
-  let m = cleaned.match(/(\d+(?:[.,]\d+)?)\s*(tr|triệu|tr)/);
-  if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 1_000_000);
-
-  // 3100k, 40k, 40 nghìn
-  m = cleaned.match(/(\d+(?:[.,]\d+)?)\s*(k|nghìn|ngan)\b/);
-  if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * 1_000);
-
-  // 40.000đ, 40,000 đ
-  m = cleaned.match(/(\d{1,3}(?:[.,]\d{3})+)\s*(?:đ|vnd|đồng)?/);
-  if (m) return parseInt(m[1].replace(/[.,]/g, ''), 10);
-
-  // 150000
-  m = cleaned.match(/\b(\d{4,12})\b/);
-  if (m) return parseInt(m[1], 10);
-
-  // 40 (số nhỏ, không đuôi — coi là nghìn nếu <= 999)
-  m = cleaned.match(/\b(\d{1,3})\b/);
-  if (m) return parseInt(m[1], 10) * 1_000;
-
-  return null;
-}
-
-interface CategoryRule {
-  category: string;
-  keywords: string[];
-}
-
-const CATEGORY_RULES: CategoryRule[] = [
+// Expense keywords mapped to default category names
+const EXPENSE_RULES: Array<{ category: string; keywords: string[] }> = [
+  {
+    category: 'Thú cưng',
+    keywords: [
+      'thu cung', 'cho meo', 'cho', 'meo', 'cun', 'boss', 'pet',
+      'cat ve sinh', 'tam tia', 'thu y', 'tiem phong', 'pate', 'hat meo',
+      'hat cho', 'thuc an cho', 'thuc an meo', 'do choi cho', 'do choi meo',
+      'vong co', 'chuong cho', 'chuong meo', 'spa thu cung', 'tri ve', 'tay giun',
+    ],
+  },
+  {
+    category: 'Di chuyển / Xe cộ',
+    keywords: [
+      'do xang', 'xang', 'sua xe', 'bao duong', 'thay nhot', 'rua xe',
+      'gui xe', 've xe', 'pcx', 'sh', 'airblade', 'lead', 'vision', 'wave',
+      'exciter', 'winner', 'vespa', 'oto', 'o to', 'xe may', 'xe hoi', 'xe',
+      'lop xe', 'ruot xe', 'ac quy', 'grab', 'taxi', 'be', 'xanh sm', 'gojek',
+      'mai linh', 'vinasun', 'xe buyt', 'bus', 'metro', 'cau duong', 'etc',
+      'dang kiem', 'phat nguoi',
+    ],
+  },
   {
     category: 'Ăn uống',
     keywords: [
-      'ăn', 'uống', 'cơm', 'phở', 'bún', 'mì', 'hủ tiếu', 'bánh mì', 'bánh', 'trà sữa',
-      'cà phê', 'cafe', 'coffee', 'trà', 'nước', 'trà chanh', 'nước ép', 'sữa',
-      'lẩu', 'nướng', 'bbq', 'sushi', 'gà rán', 'kfc', 'mcdonald', 'lotteria',
-      'cheese', 'ngon', 'quán', 'bữa', 'sáng', 'trưa', 'tối', 'đồ ăn', 'giao đồ',
-      'grabfood', 'shopeefood', 'baemin', 'food', 'snack', 'kem', 'chè', 'xôi',
-      'bánh bao', 'bánh tráng', 'rau', 'thịt', 'cá', 'trứng', 'siêu thị đồ ăn',
+      'an', 'com', 'pho', 'bun', 'hu tieu', 'mi', 'banh mi', 'xoi', 'chao',
+      'lau', 'nuong', 'buffet', 'sushi', 'pizza', 'ga ran', 'tra sua',
+      'ca phe', 'cafe', 'coffee', 'highland', 'starbucks', 'phuc long',
+      'nuoc ep', 'sinh to', 'bia', 'nhau', 'di cho', 'sieu thi', 'bach hoa',
+      'winmart', 'coop', 'bigc', 'go', 'lotte', 'aeon', 'thit', 'ca', 'rau',
+      'trai cay', 'an sang', 'an trua', 'an toi', 'an vat', 'che', 'kem',
+      'nuoc ngot', 'do uong', 'uong',
     ],
   },
   {
-    category: 'Di chuyển/Xe cộ',
+    category: 'Hóa đơn & Tiện ích',
     keywords: [
-      'sửa xe', 'bảo dưỡng', 'bảo dưỡng xe', 'thay nhớt', 'đổ xăng', 'xăng', 'rửa xe',
-      'gửi xe', 'gửi bánh', 'lốp', 'pcx', 'sh', 'wave', 'air blade', 'airblade', 'vision',
-      'grab', 'be', 'xanh sm', 'xanhsm', 'taxi', 'g7', 'mai linh', 'vinasun',
-      'xe buýt', 'bus', 'vé xe', 'tàu', 'máy bay', 'vé máy bay', 'thuê xe', 'ô tô',
-      'gara', 'vỏ xe', 'phanh', 'ykiho', 'gmbh', 'xăng xe', 'máy bay', 'parking',
+      'tien dien', 'dien luc', 'evn', 'tien nuoc', 'internet', 'wifi', 'cap quang',
+      'fpt', 'vnpt', 'viettel', 'mobifone', 'vinaphone', 'dien thoai', 'nap the',
+      'data', '4g', '5g', 'tien nha', 'tien tro', 'thue nha', 'phi quan ly',
+      'phi chung cu', 'hoa don', 'gas', 'binh gas', 'tien rac', 'netflix',
+      'spotify', 'icloud', 'youtube', 'chatgpt',
     ],
   },
   {
-    category: 'Mua sắm/Sinh hoạt',
+    category: 'Hiếu hỉ / Quà tặng',
     keywords: [
-      'mua', 'sắm', 'siêu thị', 'supermarket', 'shopee', 'lazada', 'tiki', 'tiktok shop',
-      'xà phòng', 'xà bông', 'sữa tắm', 'dầu gội', 'kem đánh răng', 'đánh răng',
-      'giấy vệ sinh', 'giấy', 'nước rửa', 'bình nước', 'quần', 'áo', 'giày', 'dép',
-      'túi', 'mũ', 'kính', 'đồng hồ', 'trang phục', 'my pham', 'mỹ phẩm', 'nước hoa',
-      'đồ gia dụng', 'nồi', 'chảo', 'chén', 'bát', 'đũa', 'ly', 'cốc', 'gối', 'chăn',
-      'quạt', 'bàn', 'ghế', 'kệ', 'tủ', 'decor', 'hàng nhà', 'bách hóa', 'tạp hóa',
-      'chợ', 'chợ đầu mối', 'hàng xanh', 'grocery', 'market',
+      'tham hoi', 'mung cuoi', 'dam cuoi', 'tien mung', 'phong bi', 'dam gio',
+      'dam ma', 'vieng', 'sinh nhat', 'qua tang', 'tang qua', 'bieu tang',
+      'bieu', 'li xi', 'mung tho', 'day thang', 'thoi noi', 'tan gia',
+      'valentine', '8/3', '20/10', 'noel', 'giang sinh', 'hoa tuoi',
     ],
   },
   {
-    category: 'Hóa đơn',
+    category: 'Con cái / Giáo dục',
     keywords: [
-      'hóa đơn', 'hoá đơn', 'hoá don', 'hoadon', 'điện', 'tiền điện', 'nước', 'tiền nước',
-      'internet', 'wifi', 'network', 'trả góp', 'trả tiền nhà', 'tiền nhà', 'thuê nhà',
-      'phí', 'phí dịch vụ', 'phí quản lý', 'truyền hình', 'cáp', 'fpt', 'vnpt', 'viettel',
-      'wifi', 'phone', 'điện thoại', 'nạp tiền điện thoại', 'thẻ', 'lãi', 'vay', 'nợ',
-      'bảo hiểm', 'bảo hiểm y tế', 'bảo hiểm xe', 'đăng kiểm', 'thuế', 'phạt',
-    ],
-  },
-  {
-    category: 'Giải trí',
-    keywords: [
-      'xem phim', 'phim', 'cinema', 'lotte cinema', 'cgv', 'bhd', 'galaxy cinema',
-      'game', 'chơi game', 'gaming', 'steam', 'liên quân', 'lmht', 'valorant', 'pubg',
-      'genshin', 'hoyoverse', 'nạp game', 'thẻ game', 'karaoke', 'hát', 'bar', 'club',
-      'quầy bar', 'rượu', 'bia', 'nhậu', 'gym', 'yoga', 'pilates', 'bơi', 'cầu lông',
-      'bóng đá', 'bóng rổ', 'tennis', 'pickleball', 'thể thao', 'du lịch', 'travel',
-      'khách sạn', 'hotel', 'homestay', 'resort', 'vé vào cổng', 'công viên', 'khu vui chơi',
-      'bookstore', 'netflix', 'spotify', 'youtube premium', 'disney', 'subscription',
-      'đăng ký', 'membership', 'sự kiện', 'concert', 'show', 'vui chơi',
+      'hoc phi', 'sach vo', 'sach', 'vo', 'but', 'dung cu hoc tap', 'sua bim',
+      'bim', 'ta', 'sua bot', 'sua cho be', 'con cai', 'tien hoc', 'hoc them',
+      'gia su', 'khoa hoc', 'ielts', 'tieng anh', 'udemy', 'coursera',
+      'dong phuc', 'xe dua don', 'tieu hoc', 'mau giao', 'mam non', 'hoc',
     ],
   },
   {
     category: 'Sức khỏe',
     keywords: [
-      'bệnh viện', 'viện', 'phòng khám', 'khám', 'khám bệnh', 'bác sĩ', 'thuốc',
-      'mua thuốc', 'nhà thuốc', 'long chau', 'pharmacity', 'an khang', 'medicare',
-      'tẩy răng', 'cạo vôi', 'niềng răng', 'nha khoa', 'răng', 'mắt', 'kính mắt',
-      'tiêm', 'vắc xin', 'vaccine', 'xét nghiệm', 'siêu âm', 'chụp X-quang', 'mri',
-      'vật lý trị liệu', 'massage', 'spa', 'chiropractor', 'dinh dưỡng', 'vitamin',
-      'thực phẩm chức năng', 'tpcn', 'sức khỏe', 'y tế', 'gym membership', 'yoga',
-      'bảo hiểm sức khỏe', 'tái khám', 'cấp cứu', 'sốt', 'cảm', 'đau', 'chữa',
+      'thuoc', 'nha thuoc', 'tiem thuoc', 'kham benh', 'kham', 'benh vien',
+      'phong kham', 'bac si', 'nha khoa', 'rang', 'mat kinh', 'xet nghiem',
+      'bao hiem', 'bhyt', 'tap gym', 'gym', 'yoga', 'pilates', 'boi loi',
+      'vitamin', 'thuc pham chuc nang', 'vac xin', 'vaccine', 'suc khoe',
+    ],
+  },
+  {
+    category: 'Mua sắm',
+    keywords: [
+      'shopee', 'lazada', 'tiki', 'tiktok', 'tiktok shop', 'quan ao', 'ao',
+      'quan', 'vay', 'giay', 'dep', 'tui xach', 'balo', 'dong ho', 'my pham',
+      'skincare', 'son', 'nuoc hoa', 'do dien tu', 'dien thoai', 'laptop',
+      'tai nghe', 'chuot', 'ban phim', 'cap sac', 'mua sam', 'shopping',
+      'uniqlo', 'zara', 'h&m', 'phu kien',
+    ],
+  },
+  {
+    category: 'Sinh hoạt / Gia đình',
+    keywords: [
+      'xa phong', 'dau goi', 'sua tam', 'nuoc giat', 'nuoc xa', 'nuoc rua chen',
+      'kem danh rang', 'giay ve sinh', 'khan giay', 'gia dung', 'noi com',
+      'chao', 'bat dia', 'choi', 'cay lau nha', 'bong den', 'sua nha',
+      'tien cho con', 'tien cho vo', 'tien cho me', 'gia dinh', 'sinh hoat',
+      'cat toc', 'goi dau', 'giat ui',
+    ],
+  },
+  {
+    category: 'Giải trí / Du lịch',
+    keywords: [
+      'xem phim', 'cgv', 'lotte cinema', 'galaxy', 'rap phim', 'du lich',
+      'khach san', 'hotel', 'homestay', 'resort', 've may bay', 'may bay',
+      'booking', 'agoda', 'traveloka', 'game', 'nap game', 'steam', 'ps5',
+      'the thao', 'bong da', 'cau long', 'pickleball', 'tennis', 'karaoke',
+      'concert', 've show', 'bar', 'pub', 'chill', 'phuot', 'camping',
+    ],
+  },
+  {
+    category: 'Đầu tư / Tiết kiệm',
+    keywords: [
+      'gui tiet kiem', 'tiet kiem', 'mua vang', 'vang', 'sjc', 'pnj',
+      'chung khoan', 'co phieu', 'chung chi quy', 'etf', 'crypto', 'bitcoin',
+      'dau tu', 'tich luy', 'trai phieu',
     ],
   },
 ];
 
-export function guessCategoryFromText(text: string, type: TransactionType): string {
-  if (type === 'income') return INCOME_CATEGORY;
+const INCOME_RULES: Array<{ category: string; keywords: string[] }> = [
+  {
+    category: 'Lương',
+    keywords: ['luong', 'nhan luong', 'ung luong', 'salary', 'payroll'],
+  },
+  {
+    category: 'Thưởng / Hoa hồng',
+    keywords: ['thuong', 'hoa hong', 'kpi', 'commission', 'phu cap', 'bonus', 'thuong tet'],
+  },
+  {
+    category: 'Kinh doanh / Làm thêm',
+    keywords: [
+      'kinh doanh', 'lam them', 'freelance', 'ban hang', 'chot don', 'doanh thu',
+      'chay job', 'dich vu', 'tu van', 'part time', 'shipper',
+    ],
+  },
+  {
+    category: 'Đầu tư / Lãi suất',
+    keywords: [
+      'lai suat', 'lai tiet kiem', 'lai ngan hang', 'co tuc', 'chot loi',
+      'ban vang', 'ban co phieu', 'cho thue nha', 'dau tu', 'tien lai',
+    ],
+  },
+  {
+    category: 'Được biếu / Tặng',
+    keywords: [
+      'duoc bieu', 'duoc tang', 'duoc cho', 'li xi', 'tien mung', 'hoan tien',
+      'cashback', 'qua tang', 'me cho', 'bo cho',
+    ],
+  },
+];
 
-  const lower = text.toLowerCase();
-  for (const rule of CATEGORY_RULES) {
-    for (const kw of rule.keywords) {
-      if (lower.includes(kw)) return rule.category;
-    }
+function containsKeyword(normText: string, keyword: string): boolean {
+  const normKey = stripDiacritics(keyword);
+  if (!normKey) return false;
+  if (normKey.includes(' ')) {
+    return normText.includes(normKey);
   }
-  return 'Khác';
+  const escaped = normKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`);
+  return regex.test(normText);
 }
 
-export function guessTypeFromText(text: string): TransactionType {
-  const lower = text.toLowerCase();
-  const incomeKeywords = [
-    'nhận lương', 'lương', 'thu nhập', 'thu được', 'bán', 'thu về', 'nhận', 'thưởng',
-    'bonus', 'hoàn tiền', 'refund', 'lãi', 'đầu tư', 'cổ tức', 'trúng', 'thưởng tết',
-    'tháng 13', 'quà', 'được tặng', 'trả lại', 'từواره', 'kiếm được', 'thu ',
+function parseAmount(text: string): number {
+  const clean = text.toLowerCase();
+
+  // Tránh nhầm ngày tháng (vd 15/12, 15-12-2026) và "thứ 6", "t6"
+  const stripped = clean
+    .replace(/\b\d{1,2}\s*[/-]\s*\d{1,2}(?:\s*[/-]\s*\d{2,4})?\b/g, ' ')
+    .replace(/\b(?:thu|thứ)\s*[2-7]\b/g, ' ')
+    .replace(/\bt[2-7]\b/g, ' ')
+    .replace(/\bngày\s+\d{1,2}\b/g, ' ')
+    .replace(/\bngay\s+\d{1,2}\b/g, ' ')
+    .replace(/\btháng\s+\d{1,2}\b/g, ' ')
+    .replace(/\bthang\s+\d{1,2}\b/g, ' ')
+    .replace(/\b\d+\s*(?:h|giờ|gio|phút|phut)\b/g, ' ');
+
+  // 1) Dạng triệu/tr/củ: "15tr", "1.5tr", "1,5 triệu", "2tr5", "1 củ 2"
+  const trHalfMatch = stripped.match(/(\d+)\s*(?:tr|triệu|trieu|củ|cu)\s*(\d{1,3})\b/);
+  if (trHalfMatch) {
+    const major = parseInt(trHalfMatch[1], 10);
+    const minorRaw = trHalfMatch[2];
+    const minorFactor = Math.pow(10, minorRaw.length);
+    return Math.round((major + parseInt(minorRaw, 10) / minorFactor) * 1_000_000);
+  }
+  const trMatch = stripped.match(/(\d+(?:[.,]\d+)?)\s*(?:tr|triệu|trieu|m|củ|cu)\b/);
+  if (trMatch) {
+    const num = parseFloat(trMatch[1].replace(',', '.'));
+    if (Number.isFinite(num) && num > 0) return Math.round(num * 1_000_000);
+  }
+
+  // 2) Dạng nghìn/ngàn/k: "3100k", "40k", "1.5k", "50 nghìn", "120 ngàn"
+  const kMatch = stripped.match(/(\d+(?:[.,]\d+)?)\s*(?:k|nghìn|nghin|ngàn|ngan)\b/);
+  if (kMatch) {
+    const num = parseFloat(kMatch[1].replace(',', '.'));
+    if (Number.isFinite(num) && num > 0) return Math.round(num * 1_000);
+  }
+
+  // 3) Dạng "lít" (100k) / "xị" (100k)
+  const litMatch = stripped.match(/(\d+(?:[.,]\d+)?)\s*(?:lít|lit|xị|xi)\b/);
+  if (litMatch) {
+    const num = parseFloat(litMatch[1].replace(',', '.'));
+    if (Number.isFinite(num) && num > 0) return Math.round(num * 100_000);
+  }
+
+  // 4) Dạng có dấu chấm/phẩy phân cách hàng nghìn: "1.500.000", "250,000"
+  const groupedMatch = stripped.match(/(\d{1,3}(?:[.,]\d{3})+)(?:\s*(?:đ|d|vnd|vnđ|đồng|dong))?/);
+  if (groupedMatch) {
+    const digits = groupedMatch[1].replace(/[.,]/g, '');
+    const num = parseInt(digits, 10);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+
+  // 5) Số nguyên kèm đơn vị đ/vnd/đồng
+  const unitMatch = stripped.match(/(\d+)\s*(?:đ|d|vnd|vnđ|đồng|dong)\b/);
+  if (unitMatch) {
+    const num = parseInt(unitMatch[1], 10);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+
+  // 6) Số nguyên thuần >= 1000
+  const plainMatch = stripped.match(/\b(\d{4,})\b/);
+  if (plainMatch) {
+    const num = parseInt(plainMatch[1], 10);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+
+  return 0;
+}
+
+function parseDate(text: string): string {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  const norm = stripDiacritics(text);
+
+  if (norm.includes('hom kia')) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - 2);
+    return formatISODate(d);
+  }
+  if (norm.includes('hom qua')) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - 1);
+    return formatISODate(d);
+  }
+  if (norm.includes('hom nay')) {
+    return formatISODate(today);
+  }
+
+  // Ngày dạng dd/mm/yyyy hoặc dd/mm hoặc dd-mm
+  const fullDateMatch = text.match(/\b(\d{1,2})\s*[/-]\s*(\d{1,2})\s*[/-]\s*(\d{2,4})\b/);
+  if (fullDateMatch) {
+    const day = parseInt(fullDateMatch[1], 10);
+    const month = parseInt(fullDateMatch[2], 10);
+    let year = parseInt(fullDateMatch[3], 10);
+    if (year < 100) year += 2000;
+    if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  const shortDateMatch = text.match(/\b(\d{1,2})\s*[/-]\s*(\d{1,2})\b/);
+  if (shortDateMatch) {
+    const day = parseInt(shortDateMatch[1], 10);
+    const month = parseInt(shortDateMatch[2], 10);
+    if (day >= 1 && day <= 31 && month >= 1 && month <= 12) {
+      const candidate = new Date(today.getFullYear(), month - 1, day, 12, 0, 0);
+      return formatISODate(candidate);
+    }
+  }
+
+  // "thứ X tuần trước" / "chủ nhật tuần trước" / "thứ X"
+  let targetDay: number | null = null;
+  if (norm.includes('chu nhat') || /\bcn\b/.test(norm)) {
+    targetDay = 0;
+  } else {
+    const wdMatch = norm.match(/(?:thu|t)\s*([2-7])\b/);
+    if (wdMatch) {
+      const vnDay = parseInt(wdMatch[1], 10);
+      targetDay = vnDay - 1; // 2 -> 1 (Mon), ..., 7 -> 6 (Sat)
+    }
+  }
+
+  if (targetDay !== null) {
+    const currentDay = today.getDay();
+    const isLastWeek = norm.includes('tuan truoc');
+    // Chuyển Chủ nhật (0) thành 7 để tính theo tuần thứ 2 -> chủ nhật
+    const curIso = currentDay === 0 ? 7 : currentDay;
+    const tgtIso = targetDay === 0 ? 7 : targetDay;
+    const mondayOffset = curIso - 1;
+    const targetDate = new Date(today);
+    if (isLastWeek) {
+      targetDate.setDate(today.getDate() - mondayOffset - 7 + (tgtIso - 1));
+    } else {
+      let diff = curIso - tgtIso;
+      if (diff < 0) diff += 7;
+      targetDate.setDate(today.getDate() - diff);
+    }
+    return formatISODate(targetDate);
+  }
+
+  if (norm.includes('tuan truoc')) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - 7);
+    return formatISODate(d);
+  }
+
+  const dayOfMonthMatch = norm.match(/\bngay\s+(\d{1,2})\b/);
+  if (dayOfMonthMatch) {
+    const day = parseInt(dayOfMonthMatch[1], 10);
+    if (day >= 1 && day <= 31) {
+      const d = new Date(today.getFullYear(), today.getMonth(), day, 12, 0, 0);
+      return formatISODate(d);
+    }
+  }
+
+  return todayISO();
+}
+
+function detectType(normText: string): TransactionType {
+  // Kiểm tra nhanh các cụm chi rõ ràng tránh nhầm "tiền mừng cưới" hay "mua vàng"
+  const strongExpense = [
+    'mua ', 'tra tien', 'dong tien', 'sua ', 'do xang', 'an ', 'uong ',
+    'mung cuoi', 'dam gio', 'bieu ', 'tang qua', 'tien cho', 'cho con',
+    'cho me', 'cho bo', 'dat xe', 'nap ', 'gui tiet kiem', 'thanh toan',
   ];
-  if (incomeKeywords.some((kw) => lower.includes(kw))) return 'income';
+  const strongIncome = [
+    'nhan luong', 'nhan duoc', 'duoc cho', 'duoc bieu', 'duoc tang',
+    'duoc thuong', 'chot don', 'ban duoc', 'co tuc', 'lai tiet kiem',
+    'lai ngan hang', 'hoan tien', 'cashback', 'thu nhap', 'luong thang',
+    'luong ', 'hoa hong', 'freelance',
+  ];
+
+  for (const kw of strongIncome) {
+    if (normText.includes(kw)) return 'income';
+  }
+  for (const kw of strongExpense) {
+    if (normText.includes(kw)) return 'expense';
+  }
+
+  for (const kw of INCOME_KEYWORDS) {
+    if (containsKeyword(normText, kw)) return 'income';
+  }
   return 'expense';
 }
 
-export function smartParse(text: string, now = new Date()): Omit<Transaction, 'id' | 'source' | 'createdAt'> {
-  const type = guessTypeFromText(text);
-  const amount = parseAmountFromText(text) ?? 0;
-  const { date } = parseDateFromText(text, now);
-  const category = guessCategoryFromText(text, type);
-  const note = buildNote(text);
-  return { type, amount, date, category, note };
+function detectCategory(
+  normText: string,
+  type: TransactionType,
+  categories: CategoryItem[]
+): string {
+  const sameTypeCats = categories.filter((c) => c.type === type);
+  const availableNames = new Set(sameTypeCats.map((c) => c.name));
+
+  // 1) Ưu tiên khớp trực tiếp tên danh mục tùy chỉnh (hoặc phần tách bằng "/") của người dùng
+  const customCats = sameTypeCats.filter((c) => !c.isDefault && !c.isFallback);
+  for (const cat of customCats) {
+    const tokens = cat.name
+      .split(/[/,&]/)
+      .map((s) => stripDiacritics(s))
+      .filter((s) => s.length >= 2);
+    if (tokens.some((tok) => containsKeyword(normText, tok))) {
+      return cat.name;
+    }
+    if (cat.description) {
+      const descTokens = cat.description
+        .split(/[,;]+/)
+        .map((s) => stripDiacritics(s))
+        .filter((s) => s.length >= 2);
+      if (descTokens.some((tok) => containsKeyword(normText, tok))) {
+        return cat.name;
+      }
+    }
+  }
+
+  // 2) Khớp theo bộ từ khóa tiếng Việt chuẩn cho danh mục mặc định
+  const rules = type === 'income' ? INCOME_RULES : EXPENSE_RULES;
+  let bestCategory: string | null = null;
+  let bestScore = 0;
+
+  for (const rule of rules) {
+    if (!availableNames.has(rule.category)) continue;
+    let score = 0;
+    for (const kw of rule.keywords) {
+      if (containsKeyword(normText, kw)) {
+        // Cụm từ dài hơn được ưu tiên cao hơn từ đơn
+        score += kw.includes(' ') ? 3 : 1;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestCategory = rule.category;
+    }
+  }
+
+  if (bestCategory) return bestCategory;
+
+  // 3) Khớp tên bất kỳ danh mục nào cùng loại (kể cả đã đổi tên)
+  for (const cat of sameTypeCats) {
+    if (cat.isFallback) continue;
+    const tokens = cat.name
+      .split(/[/,&]/)
+      .map((s) => stripDiacritics(s))
+      .filter((s) => s.length >= 2);
+    if (tokens.some((tok) => containsKeyword(normText, tok))) {
+      return cat.name;
+    }
+  }
+
+  return getFallbackCategory(type);
 }
 
-function buildNote(text: string): string {
-  let note = text.trim();
-  // Loại bỏ phần ngày tháng khỏi ghi chú
-  note = note.replace(/(hôm\s*nay|hôm\s*kia|hôm\s*qua|tuần\s*(trước|này|vừa\s*rồi)|ngày\s*\d{1,2}[\/\-\.]\d{1,2}(?:[\/\-\.]\d{2,4})?|\d+\s*ngày\s*(trước|sau))/gi, '');
-  note = note.replace(/(chủ\s*nhật|chunhat|thứ\s*(hai|ba|tư|năm|sáu|bảy|[2-7]))/gi, '');
-  note = note.replace(/\s+/g, ' ').trim();
-  if (!note) note = text.trim();
-  return note.slice(0, 120);
+export function smartParse(
+  text: string,
+  categories: CategoryItem[] = DEFAULT_CATEGORIES
+): ParsedTransaction {
+  const trimmed = text.trim();
+  const norm = stripDiacritics(trimmed);
+  const amount = parseAmount(trimmed);
+  const date = parseDate(trimmed);
+  const type = detectType(norm);
+  const category = detectCategory(norm, type, categories);
+
+  // Làm sạch ghi chú ngắn gọn nhưng vẫn giữ ý nghĩa câu gốc
+  const note = trimmed.length > 0 ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : category;
+
+  return {
+    type,
+    amount,
+    date,
+    category,
+    note,
+  };
 }

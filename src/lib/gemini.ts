@@ -1,6 +1,24 @@
-import { CATEGORIES, INCOME_CATEGORY, isValidISODate, todayISO, type TransactionType } from './types';
+import {
+  DEFAULT_CATEGORIES,
+  getFallbackCategory,
+  todayISO,
+  type CategoryItem,
+  type TransactionType,
+} from './types';
 
-export interface AIResult {
+export class GeminiApiError extends Error {
+  code: number | string;
+  detail?: string;
+
+  constructor(code: number | string, detail?: string) {
+    super(detail || String(code));
+    this.name = 'GeminiApiError';
+    this.code = code;
+    this.detail = detail;
+  }
+}
+
+export interface GeminiParseResult {
   type: TransactionType;
   amount: number;
   date: string;
@@ -8,124 +26,103 @@ export interface AIResult {
   note: string;
 }
 
-export class GeminiApiError extends Error {
-  code: string;
-  detail?: string;
-  constructor(code: string, detail?: string) {
-    super(`Lỗi Gemini API ${code}`);
-    this.code = code;
-    this.detail = detail;
-  }
+export function isValidGeminiKey(key: string): boolean {
+  const trimmed = key.trim();
+  return trimmed.length >= 20 && !/\s/.test(trimmed);
 }
 
-export function isValidGeminiKey(key: unknown): key is string {
-  return typeof key === 'string' && key.trim().length > 10;
-}
-
-export async function callGemini(text: string, apiKey: string): Promise<AIResult> {
-  const today = todayISO();
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-
-  const body = {
-    contents: [
-      {
-        parts: [
-          {
-            text: `Hôm nay là ${today}. Danh mục hợp lệ: ${CATEGORIES.join(', ')}.
-Phân tích câu giao dịch tài chính sau đây và trả về JSON object gồm 5 trường:
-- "type": "income" hoặc "expense"
-- "amount": số tiền VNĐ (hiểu các viết tắt: 40k = 40000, 1.5tr = 1500000, 50 nghìn = 50000)
-- "date": ngày chuẩn YYYY-MM-DD tính từ hôm nay ${today} (hiểu "hôm nay", "hôm qua", "hôm kia", "thứ X tuần trước", "ngày X/Y")
-- "category": chọn đúng 1 trong các danh mục trên. Nếu không chắc, chọn "Khác"
-- "note": mô tả ngắn gọn giao dịch bằng tiếng Việt
-
-Câu giao dịch: "${text}"`,
-          },
-        ],
-      },
-    ],
-    generationConfig: {
-      responseMimeType: 'application/json',
-    },
-  };
-
-  let resp: Response;
+export async function callGemini(
+  text: string,
+  apiKey: string,
+  categories: CategoryItem[] = DEFAULT_CATEGORIES
+): Promise<GeminiParseResult> {
+  let response: Response;
   try {
-    resp = await fetch(url, {
+    response = await fetch('/api/gemini/parse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+      body: JSON.stringify({
+        text,
+        today: todayISO(),
+        categories: categories.map((c) => ({
+          name: c.name,
+          type: c.type,
+          description: c.description || '',
+        })),
+        apiKey: isValidGeminiKey(apiKey) ? apiKey.trim() : undefined,
+      }),
     });
-  } catch (e) {
-    throw new GeminiApiError('network', 'Không thể kết nối tới máy chủ Google. Kiểm tra kết nối mạng.');
+  } catch {
+    throw new GeminiApiError('NETWORK', 'Không kết nối được tới máy chủ phân tích AI.');
   }
 
-  if (!resp.ok) {
-    const code = String(resp.status);
-    let rawMessage: string | undefined;
-    try {
-      const err = await resp.json();
-      if (typeof err?.error?.message === 'string' && err.error.message) rawMessage = err.error.message;
-    } catch {
-      /* phản hồi không phải JSON — bỏ qua */
-    }
-    const friendly = FRIENDLY_ERRORS[code] ?? 'Lỗi không xác định từ Google.';
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = (await response.json()) as Record<string, unknown>;
+  } catch {
+    payload = {};
+  }
+
+  if (!response.ok) {
+    const code = (payload.code as number | string | undefined) ?? response.status;
+    const detail = (payload.detail as string | undefined) ?? 'Gemini API trả về lỗi.';
+    throw new GeminiApiError(code, detail);
+  }
+
+  const type: TransactionType = payload.type === 'income' ? 'income' : 'expense';
+  const amount = Math.max(0, Math.round(Number(payload.amount) || 0));
+  const rawDate = typeof payload.date === 'string' ? payload.date : '';
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : todayISO();
+  const validCatNames = categories.filter((c) => c.type === type).map((c) => c.name);
+  const rawCategory = typeof payload.category === 'string' ? payload.category.trim() : '';
+  const category = validCatNames.includes(rawCategory)
+    ? rawCategory
+    : getFallbackCategory(type);
+  const note =
+    typeof payload.note === 'string' && payload.note.trim() ? payload.note.trim() : text.trim();
+
+  if (amount <= 0) {
     throw new GeminiApiError(
-      code,
-      rawMessage ? `${friendly} — Google trả về: "${rawMessage}"` : friendly
+      'INVALID_AMOUNT',
+      'Không tìm thấy số tiền trong câu. Hãy ghi rõ, ví dụ: "mua xà phòng 40k".'
     );
   }
 
-  const data = await resp.json();
-  const rawText: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new GeminiApiError('empty', 'Google trả về kết quả rỗng. Vui lòng thử lại.');
-  }
+  return { type, amount, date, category, note };
+}
 
-  let parsed: unknown;
+export async function transcribeAudio(
+  audioBase64: string,
+  mimeType: string,
+  apiKey: string
+): Promise<string> {
+  let response: Response;
   try {
-    parsed = JSON.parse(rawText);
+    response = await fetch('/api/gemini/transcribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        audioBase64,
+        mimeType,
+        apiKey: isValidGeminiKey(apiKey) ? apiKey.trim() : undefined,
+      }),
+    });
   } catch {
-    throw new GeminiApiError('parse', 'Kết quả từ AI không đúng định dạng JSON.');
+    throw new GeminiApiError('NETWORK', 'Không kết nối được tới máy chủ nhận diện giọng nói.');
   }
 
-  return validateAIResult(parsed);
-}
-
-function validateAIResult(parsed: unknown): AIResult {
-  const obj = parsed as Record<string, unknown>;
-  if (!obj || typeof obj !== 'object') {
-    throw new GeminiApiError('parse', 'Kết quả từ AI không đúng cấu trúc.');
+  let payload: Record<string, unknown> = {};
+  try {
+    payload = (await response.json()) as Record<string, unknown>;
+  } catch {
+    payload = {};
   }
 
-  const type: TransactionType = obj.type === 'income' ? 'income' : 'expense';
-  const amountNum = Number(obj.amount);
-  const amount = Number.isFinite(amountNum) && amountNum > 0 ? Math.round(amountNum) : 0;
-  if (amount <= 0) throw new GeminiApiError('parse', 'AI không tìm thấy số tiền hợp lệ trong câu.');
+  if (!response.ok) {
+    const code = (payload.code as number | string | undefined) ?? response.status;
+    const detail = (payload.detail as string | undefined) ?? 'Không nhận diện được giọng nói.';
+    throw new GeminiApiError(code, detail);
+  }
 
-  let date: unknown = obj.date;
-  if (!isValidISODate(date)) date = todayISO();
-  const dateStr = date as string;
-
-  const category =
-    typeof obj.category === 'string' && (CATEGORIES as readonly string[]).includes(obj.category)
-      ? obj.category
-      : 'Khác';
-
-  const note = typeof obj.note === 'string' && obj.note.trim() ? obj.note.trim().slice(0, 120) : 'Giao dịch';
-
-  return { type, amount, date: dateStr, category, note };
+  return typeof payload.text === 'string' ? payload.text.trim() : '';
 }
-
-const FRIENDLY_ERRORS: Record<string, string> = {
-  '400': 'Yêu cầu không hợp lệ (sai định dạng hoặc câu quá dài).',
-  '401': 'Không xác thực được API Key.',
-  '403': 'API Key bị từ chối truy cập (sai key hoặc chưa bật Gemini API).',
-  '404': 'Không tìm thấy model Gemini (có thể model đã bị đổi tên).',
-  '429': 'Đã vượt quá giới hạn lượt gọi (rate limit). Thử lại sau ít phút.',
-  '500': 'Lỗi máy chủ Google. Thử lại sau.',
-  '503': 'Dịch vụ Google tạm thời quá tải. Thử lại sau.',
-  network: 'Lỗi kết nối mạng.',
-  parse: 'Dữ liệu trả về không đúng định dạng.',
-  empty: 'Kết quả rỗng.',
-};

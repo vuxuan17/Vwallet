@@ -1,0 +1,6 @@
+{
+  "name": "Vi Ví",
+  "description": "Ứng dụng quản lý chi tiêu cá nhân thông minh với AI, danh mục tùy chỉnh và ngân sách tháng.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
